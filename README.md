@@ -93,6 +93,48 @@ Adding Forgejo/Gitea, Tailnet `tb-files`, S3/R2, or File System Access API local
 
 ---
 
+## Packaging & Self-Hosting Nexus OS
+
+### 1. Build a private bundle
+
+Use `pnpm pack:bundle` to build Nexus desktop (`NEXUS_BASE=./`), the shared Tailscale adapter (`/adapters/tailnet/`), and any `tailnet-browser` apps (`TB_BASE=./`) into `.bundle-out/` (gitignored), along with merged `_headers`, `me3.json`, and `me3-tree.json`:
+
+```sh
+# Default: Nexus desktop + tailnet adapter + files,remote apps
+pnpm pack:bundle
+
+# Choose specific apps (supported: files,remote,pc,torrent,dc,cluster,tunnel)
+pnpm pack:bundle --apps files,remote,pc
+
+# Fast re-index without rebuilding dist/ outputs
+pnpm pack:bundle --skip-build
+```
+
+### 2. Test locally (Custom Static Host & Mock GitHub API)
+
+Serve `.bundle-out/` locally with CORS and a built-in GitHub REST API mock:
+
+```sh
+pnpm serve:bundle -- --token my-dev-token
+```
+
+- **Custom Static Host**: connect `me3` to `http://127.0.0.1:4190`.
+- **Mock Private GitHub Repo**: connect `me3` to any `owner/repo` with API base `http://127.0.0.1:4190/mock-gh` and token `my-dev-token`.
+
+### 3. Push to your own private GitHub repo & boot
+
+1. Create a new **private** GitHub repository (e.g. `https://github.com/<you>/my-nexus-bundle`) and push the contents of `.bundle-out/` to its `main` branch:
+   ```sh
+   cd .bundle-out
+   git init -b main && git add -A && git commit -m "Publish Nexus OS bundle"
+   git remote add origin https://github.com/<you>/my-nexus-bundle.git
+   git push -u origin main
+   ```
+2. Create a GitHub **Fine-Grained Personal Access Token** scoped only to that repository with **Contents: Read** permission.
+3. Open `https://vanderstack.github.io/me3/`, choose **Private GitHub Repo**, enter `<you>/my-nexus-bundle`, branch `main`, and your token, then click **Connect & Verify** → **Boot OS**.
+
+---
+
 ## Development & Deployment
 
 ```sh
