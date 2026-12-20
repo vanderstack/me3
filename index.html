@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>me3 — Personal Static Bootloader</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <div class="brand-row">
+          <span class="brand-mark" aria-hidden="true">me3</span>
+          <div>
+            <h1>me3 Portal</h1>
+            <p class="subtitle">
+              Zero-backend Service Worker bootloader. Mount your own private GitHub repository or static host under a local virtual origin.
+            </p>
+          </div>
+        </div>
+      </header>
+
+      <section class="card" aria-label="Source configuration">
+        <div class="tabs-header">
+          <div class="tabs" role="tablist" aria-label="Source provider">
+            <button type="button" role="tab" id="tab-github" class="tab active" aria-selected="true" data-provider="github">
+              Private GitHub Repo
+            </button>
+            <button type="button" role="tab" id="tab-http" class="tab" aria-selected="false" data-provider="http">
+              Custom Static Host
+            </button>
+          </div>
+          <div class="roadmap" aria-label="Upcoming providers">
+            <span class="badge">Forgejo / Gitea &middot; soon</span>
+            <span class="badge">Tailnet Files &middot; soon</span>
+            <span class="badge">Local Folder &middot; soon</span>
+          </div>
+        </div>
+
+        <div id="error-banner" class="banner error hidden" role="alert"></div>
+        <div id="info-banner" class="banner info hidden" role="status"></div>
+
+        <form id="github-form" class="form" autocomplete="off">
+          <div class="field">
+            <label for="gh-repo">Repository</label>
+            <input
+              id="gh-repo"
+              name="repo"
+              type="text"
+              placeholder="owner/repo or https://github.com/owner/repo"
+              required
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="gh-ref">Branch, Tag, or Commit</label>
+              <input id="gh-ref" name="ref" type="text" value="main" placeholder="main" required spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="gh-subdir">Subdirectory <span class="muted">(optional)</span></label>
+              <input id="gh-subdir" name="subdir" type="text" placeholder="e.g. dist" spellcheck="false" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="gh-token">Personal Access Token <span class="muted">(optional for public repos)</span></label>
+            <div class="secret-wrap">
+              <input
+                id="gh-token"
+                name="token"
+                type="password"
+                placeholder="github_pat_... (Contents: Read)"
+                spellcheck="false"
+                autocomplete="off"
+              />
+              <button type="button" class="btn-ghost toggle-secret" data-target="gh-token" aria-label="Reveal token">
+                Show
+              </button>
+            </div>
+            <p class="privacy-note">
+              Privacy: your token is stored <strong>only</strong> in this browser's local IndexedDB and sent directly to
+              <code>api.github.com</code>. This portal has no backend and zero telemetry.
+            </p>
+          </div>
+
+          <div class="actions">
+            <button type="submit" id="btn-gh-connect" class="btn primary">Connect &amp; Verify</button>
+          </div>
+        </form>
+
+        <form id="http-form" class="form hidden" autocomplete="off">
+          <div class="field">
+            <label for="http-base">Base URL</label>
+            <input
+              id="http-base"
+              name="baseUrl"
+              type="url"
+              placeholder="https://files.example.com/nexus"
+              required
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="field">
+            <label for="http-tree">Tree Index Path</label>
+            <input
+              id="http-tree"
+              name="treePath"
+              type="text"
+              value="me3-tree.json"
+              placeholder="me3-tree.json"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="field">
+            <label for="http-token">Bearer Token <span class="muted">(optional)</span></label>
+            <div class="secret-wrap">
+              <input
+                id="http-token"
+                name="bearerToken"
+                type="password"
+                placeholder="Optional Authorization bearer token"
+                spellcheck="false"
+                autocomplete="off"
+              />
+              <button type="button" class="btn-ghost toggle-secret" data-target="http-token" aria-label="Reveal token">
+                Show
+              </button>
+            </div>
+            <p class="privacy-note">
+              Privacy: credentials stay strictly in this browser's IndexedDB and are sent only to your configured host.
+            </p>
+          </div>
+
+          <div class="actions">
+            <button type="submit" id="btn-http-connect" class="btn primary">Connect &amp; Verify</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card status-card" aria-label="Bootloader status">
+        <div class="status-header">
+          <h2>Bootloader Status</h2>
+          <span id="sw-pill" class="pill pending">SW: Initializing&hellip;</span>
+        </div>
+
+        <dl class="stats">
+          <div class="stat">
+            <dt>Active Source</dt>
+            <dd id="stat-source">Not connected</dd>
+          </div>
+          <div class="stat">
+            <dt>Bundle / Manifest</dt>
+            <dd id="stat-manifest">&mdash;</dd>
+          </div>
+          <div class="stat">
+            <dt>Files &amp; Size</dt>
+            <dd id="stat-files">&mdash;</dd>
+          </div>
+          <div class="stat">
+            <dt>Cached Blobs</dt>
+            <dd id="stat-cache">0</dd>
+          </div>
+          <div class="stat">
+            <dt>Commit / Revision</dt>
+            <dd id="stat-sha">&mdash;</dd>
+          </div>
+          <div class="stat">
+            <dt>API Rate Limit</dt>
+            <dd id="stat-rate">&mdash;</dd>
+          </div>
+        </dl>
+
+        <div class="actions status-actions">
+          <a id="btn-boot" class="btn accent disabled" href="#" aria-disabled="true">Boot OS</a>
+          <button type="button" id="btn-sync" class="btn secondary" disabled>Sync Updates</button>
+          <button type="button" id="btn-wipe" class="btn danger">Wipe Token &amp; Cache</button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
