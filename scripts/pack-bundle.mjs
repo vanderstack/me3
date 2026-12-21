@@ -14,6 +14,25 @@ import {
 
 const SUPPORTED_TB_APPS = new Set(['files', 'remote', 'pc', 'cwc', 't3', 'torrent', 'dc', 'cluster', 'tunnel']);
 const DEFAULT_APPS = ['files', 'remote', 'cwc', 't3'];
+const DROP_T3_UI_LOCALES = [
+  'ru', 'ja', 'pl', 'fr', 'de', 'ko', 'es', 'pt-BR', 'sv', 'zh',
+  'it', 'nl', 'tr', 'vi', 'uk', 'ar', 'hi', 'cs', 'id', 'th',
+];
+
+function shouldKeepT3UiFile(srcPath) {
+  const base = srcPath.split('/').pop() ?? '';
+  if (base.endsWith('.wasm') || base.endsWith('.glb') || base.endsWith('.zst')) return false;
+  if (base === 'third-party-licenses.json') return false;
+  if (
+    base.startsWith('heic-to-') ||
+    base.startsWith('pdf.worker') ||
+    base.startsWith('ElectronManagedAuthShell-')
+  ) {
+    return false;
+  }
+  if (DROP_T3_UI_LOCALES.some((loc) => base.startsWith(`${loc}-`))) return false;
+  return true;
+}
 
 function printUsage() {
   console.log(`Usage: node scripts/pack-bundle.mjs [options]
@@ -22,8 +41,9 @@ Options:
   --out <dir>       Output bundle directory (default: .bundle-out)
   --nexus <dir>     Path to nexus repo (default: ../nexus)
   --tb <dir>        Path to tailnet-browser repo (default: ../tailnet-browser)
-  --apps <list>     Comma-separated TB apps to bundle (default: files,remote)
+  --apps <list>     Comma-separated TB apps to bundle (default: files,remote,cwc,t3)
                     Supported: ${[...SUPPORTED_TB_APPS].join(', ')}
+  --t3-client <dir> Optional path to T3 Web UI static client dir (copied slimmed to apps/t3/ui/)
   --skip-build      Reuse existing dist/ directories without rebuilding
   -h, --help        Show this help message
 `);
@@ -36,6 +56,7 @@ export function parseArgs(argv) {
     nexus: resolve(me3Root, '..', 'nexus'),
     tb: resolve(me3Root, '..', 'tailnet-browser'),
     apps: [...DEFAULT_APPS],
+    t3Client: null,
     skipBuild: false,
     help: false,
   };
@@ -80,6 +101,12 @@ export function parseArgs(argv) {
           .map((s) => s.trim())
           .filter(Boolean);
       }
+      i++;
+      continue;
+    }
+    if (arg === '--t3-client') {
+      if (!next) throw new Error('--t3-client requires a directory path');
+      opts.t3Client = resolve(process.cwd(), next);
       i++;
       continue;
     }
@@ -181,6 +208,18 @@ export function packBundle(opts) {
 
   for (const app of apps) {
     copyDist(join(tbDir, 'apps', app, 'dist'), join(outDir, 'apps', app), `tb app "${app}"`);
+  }
+
+  // Optional slimmed T3 Web UI static files for headless in-browser T3 backends (100% serverless)
+  if (apps.includes('t3') && opts.t3Client && existsSync(opts.t3Client)) {
+    const uiDest = join(outDir, 'apps', 't3', 'ui');
+    mkdirSync(uiDest, { recursive: true });
+    cpSync(opts.t3Client, uiDest, {
+      recursive: true,
+      force: true,
+      filter: (src) => shouldKeepT3UiFile(src),
+    });
+    console.log(`[pack] Bundled slimmed T3 Web UI from ${opts.t3Client} → apps/t3/ui/`);
   }
 
   // 4. Write merged _headers
