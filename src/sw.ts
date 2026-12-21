@@ -169,6 +169,7 @@ sw.addEventListener('fetch', (event) => {
           mountPrefix,
           state,
           cache,
+          waitUntil: (promise) => event.waitUntil(promise),
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

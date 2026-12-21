@@ -153,4 +153,64 @@ describe('handleBootRequest', () => {
     expect(resHead.headers.get('Content-Length')).toBe('5');
     expect(await resHead.text()).toBe('');
   });
+
+  it('streams cached hits without buffering arrayBuffer and defers cache.put via waitUntil on miss', async () => {
+    const state = makeState();
+    const arrayBufferSpy = vi.fn(async () => new ArrayBuffer(0));
+    let resolvePut: (() => void) | undefined;
+    const putPromise = new Promise<void>((resolve) => {
+      resolvePut = resolve;
+    });
+    const waitUntilCalls: Promise<unknown>[] = [];
+
+    const hitCache: CacheLike = {
+      async match() {
+        const res = new Response(new Uint8Array([0, 97, 115, 109]), {
+          status: 200,
+          headers: { 'Content-Length': '4' },
+        });
+        Object.defineProperty(res, 'arrayBuffer', { value: arrayBufferSpy });
+        return res;
+      },
+      async put() {},
+    };
+
+    const hitRes = await handleBootRequest({
+      request: new Request('https://vanderstack.github.io/me3/os/apps/pc/qemu.wasm'),
+      mountPrefix: '/me3/os/',
+      state,
+      cache: hitCache,
+    });
+    expect(hitRes.status).toBe(200);
+    expect(hitRes.headers.get('X-Me3-Cache')).toBe('HIT');
+    expect(hitRes.headers.get('Content-Length')).toBe('4');
+    expect(arrayBufferSpy).not.toHaveBeenCalled();
+    expect(Array.from(new Uint8Array(await hitRes.arrayBuffer()))).toEqual([0, 97, 115, 109]);
+
+    const missCache: CacheLike = {
+      async match() {
+        return undefined;
+      },
+      put() {
+        return putPromise;
+      },
+    };
+    const mockFetch = vi.fn(async () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }));
+
+    // Should resolve immediately while cache.put is still pending because waitUntil is passed
+    const missRes = await handleBootRequest({
+      request: new Request('https://vanderstack.github.io/me3/os/apps/pc/qemu.wasm'),
+      mountPrefix: '/me3/os/',
+      state,
+      cache: missCache,
+      fetchFn: mockFetch,
+      waitUntil: (p) => waitUntilCalls.push(p),
+    });
+    expect(missRes.status).toBe(200);
+    expect(missRes.headers.get('X-Me3-Cache')).toBe('MISS');
+    expect(waitUntilCalls).toHaveLength(1);
+    expect(Array.from(new Uint8Array(await missRes.arrayBuffer()))).toEqual([1, 2, 3, 4]);
+    resolvePut?.();
+    await Promise.all(waitUntilCalls);
+  });
 });

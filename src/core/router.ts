@@ -24,6 +24,7 @@ export interface HandleBootRequestOptions {
   state: BootState;
   cache?: CacheLike | null;
   fetchFn?: FetchFn;
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 export function normalizeMountPrefix(mountPrefix: string): string {
@@ -79,7 +80,7 @@ async function fetchEntryBytes(
 }
 
 export async function handleBootRequest(options: HandleBootRequestOptions): Promise<Response> {
-  const { request, state, cache, fetchFn = fetch } = options;
+  const { request, state, cache, fetchFn = fetch, waitUntil } = options;
   const mountPrefix = normalizeMountPrefix(options.mountPrefix);
   const mountNoSlash = mountPrefix.slice(0, -1);
   const url = new URL(request.url);
@@ -126,36 +127,54 @@ export async function handleBootRequest(options: HandleBootRequestOptions): Prom
   }
 
   const cacheKey = blobCacheKey(entry.sha);
-  let bytes: Uint8Array | null = null;
+  const isHead = request.method.toUpperCase() === 'HEAD';
   let cacheStatus: 'HIT' | 'MISS' = 'MISS';
+  let responseBody: BodyInit | null = null;
+  let contentLength: string | null = null;
 
   if (cache) {
     const cached = await cache.match(cacheKey);
     if (cached) {
-      bytes = new Uint8Array(await cached.arrayBuffer());
       cacheStatus = 'HIT';
+      contentLength =
+        cached.headers.get('Content-Length') ?? (entry.size > 0 ? String(entry.size) : null);
+      if (isHead) {
+        void cached.body?.cancel?.();
+        responseBody = null;
+      } else {
+        // Zero-copy stream directly from Cache Storage (critical for 35 MB WASM on mobile)
+        responseBody = cached.body;
+      }
     }
   }
 
-  if (!bytes) {
-    bytes = await fetchEntryBytes(state.source, entry, fetchFn);
+  if (cacheStatus === 'MISS') {
+    const bytes = await fetchEntryBytes(state.source, entry, fetchFn);
+    contentLength = String(bytes.byteLength);
+    responseBody = isHead ? null : (bytes as BodyInit);
     if (cache) {
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      await cache.put(
-        cacheKey,
-        new Response(copy, {
-          status: 200,
-          headers: { 'Content-Type': 'application/octet-stream' },
-        }),
-      );
+      const cacheEntry = new Response(bytes as BodyInit, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': contentLength,
+        },
+      });
+      const putPromise = cache.put(cacheKey, cacheEntry).catch(() => {});
+      if (waitUntil) {
+        waitUntil(putPromise);
+      } else {
+        await putPromise;
+      }
     }
   }
 
   const contentType = contentTypeFor(entry.path);
   const responseHeaders = new Headers();
   responseHeaders.set('Content-Type', contentType);
-  responseHeaders.set('Content-Length', String(bytes.byteLength));
+  if (contentLength !== null) {
+    responseHeaders.set('Content-Length', contentLength);
+  }
   responseHeaders.set('X-Me3-Cache', cacheStatus);
   responseHeaders.set('X-Me3-Sha', entry.sha);
 
@@ -176,8 +195,7 @@ export async function handleBootRequest(options: HandleBootRequestOptions): Prom
     responseHeaders.set(k, v);
   }
 
-  const body = request.method.toUpperCase() === 'HEAD' ? null : (bytes as BodyInit);
-  return new Response(body, {
+  return new Response(responseBody, {
     status: 200,
     headers: responseHeaders,
   });
