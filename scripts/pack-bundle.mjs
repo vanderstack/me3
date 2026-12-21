@@ -161,12 +161,12 @@ export function packBundle(opts) {
         // Invoke vite build directly so Docker asset generation (scripts/assets.mjs) is not required
         runCmd('pnpm', ['--filter', 'pc', 'exec', 'vite', 'build'], {
           cwd: tbDir,
-          env: { TB_BASE: './' },
+          env: { TB_BASE: './', TB_PORT_ONLY: '1' },
         });
       } else {
         runCmd('pnpm', ['--filter', app, 'build'], {
           cwd: tbDir,
-          env: { TB_BASE: './' },
+          env: { TB_BASE: './', TB_PORT_ONLY: '1' },
         });
       }
     }
