@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -12,6 +12,7 @@ import {
   scopeHeadersText,
   writeTreeIndex,
 } from '../scripts/pack-lib.mjs';
+import { packBundle, parseArgs } from '../scripts/pack-bundle.mjs';
 import { createBundleServer, type BundleServerHandle } from '../scripts/serve-bundle.mjs';
 
 function createMemoryCache(): CacheLike {
@@ -99,6 +100,155 @@ describe('packager helpers', () => {
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('parses --adapters and --default-adapter CLI options and rejects invalid inputs', () => {
+    const defaults = parseArgs([]);
+    expect(defaults.adapters).toEqual(['tailnet', 'wireguard']);
+    expect(defaults.defaultAdapter).toBeNull();
+
+    const wgDefault = parseArgs(['--default-adapter', 'wireguard']);
+    expect(wgDefault.adapters).toEqual(['tailnet', 'wireguard']);
+    expect(wgDefault.defaultAdapter).toBe('wireguard');
+
+    const wgOnly = parseArgs(['--adapters', 'wireguard,wireguard', '--default-adapter', 'WIREGUARD']);
+    expect(wgOnly.adapters).toEqual(['wireguard']);
+    expect(wgOnly.defaultAdapter).toBe('wireguard');
+
+    const noAdapters = parseArgs(['--adapters', 'none', '--default-adapter', 'none']);
+    expect(noAdapters.adapters).toEqual([]);
+    expect(noAdapters.defaultAdapter).toBe('none');
+
+    expect(() => parseArgs(['--adapters', 'bogus'])).toThrow(/Unsupported adapter/i);
+    expect(() => parseArgs(['--adapters', 'tailnet,none'])).toThrow(/Cannot combine "none"/i);
+    expect(() => parseArgs(['--adapters'])).toThrow(/--adapters requires/i);
+    expect(() => parseArgs(['--default-adapter', 'bogus'])).toThrow(/Unsupported default adapter/i);
+    expect(() => parseArgs(['--default-adapter'])).toThrow(/--default-adapter requires/i);
+    expect(() => parseArgs(['--adapters', 'tailnet', '--default-adapter', 'wireguard'])).toThrow(
+      /must be included in --adapters/i,
+    );
+  });
+
+  it('parses adapters and defaultNetworkAdapter in parseManifestJson', () => {
+    const fullBytes = new TextEncoder().encode(
+      JSON.stringify({
+        version: 1,
+        name: 'Nexus OS',
+        entry: 'index.html',
+        adapters: ['tailnet', 'wireguard', 123, '  '],
+        defaultNetworkAdapter: 'wireguard',
+      }),
+    );
+    const full = parseManifestJson(fullBytes);
+    expect(full?.adapters).toEqual(['tailnet', 'wireguard']);
+    expect(full?.defaultNetworkAdapter).toBe('wireguard');
+
+    const emptyAdapters = parseManifestJson(
+      new TextEncoder().encode(
+        JSON.stringify({
+          version: 1,
+          name: 'Nexus OS',
+          entry: 'index.html',
+          adapters: [],
+          defaultNetworkAdapter: '   ',
+        }),
+      ),
+    );
+    expect(emptyAdapters?.adapters).toEqual([]);
+    expect(emptyAdapters?.defaultNetworkAdapter).toBeUndefined();
+
+    const legacy = parseManifestJson(
+      new TextEncoder().encode(
+        JSON.stringify({
+          version: 1,
+          name: 'Legacy OS',
+          entry: 'index.html',
+        }),
+      ),
+    );
+    expect(legacy?.adapters).toBeUndefined();
+    expect(legacy?.defaultNetworkAdapter).toBeUndefined();
+  });
+
+  it('packs both tailnet and wireguard adapters cleanly in --skip-build mode', () => {
+    const root = mkdtempSync(join(tmpdir(), 'me3-pack-multi-adapter-'));
+    try {
+      const nexusDir = join(root, 'nexus');
+      const tbDir = join(root, 'tailnet-browser');
+      const outBoth = join(root, 'out-both');
+      const outWgOnly = join(root, 'out-wg-only');
+
+      mkdirSync(join(nexusDir, 'apps', 'desktop', 'dist'), { recursive: true });
+      mkdirSync(join(tbDir, 'apps', 'adapter', 'dist', 'assets'), { recursive: true });
+      mkdirSync(join(tbDir, 'apps', 'wireguard-adapter', 'dist', 'assets'), { recursive: true });
+      mkdirSync(join(tbDir, 'apps', 't3', 'dist'), { recursive: true });
+
+      writeFileSync(join(nexusDir, 'apps', 'desktop', 'dist', 'index.html'), '<h1>Nexus</h1>', 'utf8');
+      writeFileSync(join(tbDir, 'apps', 'adapter', 'dist', 'index.html'), '<h1>Tailnet</h1>', 'utf8');
+      writeFileSync(
+        join(tbDir, 'apps', 'adapter', 'dist', 'assets', 'tailnet-abcd1234.wasm'),
+        new Uint8Array([0x00, 0x61, 0x73, 0x6d]),
+      );
+      writeFileSync(join(tbDir, 'apps', 'wireguard-adapter', 'dist', 'index.html'), '<h1>WireGuard</h1>', 'utf8');
+      writeFileSync(
+        join(tbDir, 'apps', 'wireguard-adapter', 'dist', 'assets', 'wireguard-efgh5678.wasm'),
+        new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+      );
+      writeFileSync(join(tbDir, 'apps', 't3', 'dist', 'index.html'), '<h1>T3</h1>', 'utf8');
+
+      // 1. Default multi-adapter bundle (no defaultAdapter -> omitted from me3.json)
+      const resBoth = packBundle({
+        out: outBoth,
+        nexus: nexusDir,
+        tb: tbDir,
+        apps: ['t3'],
+        adapters: ['tailnet', 'wireguard'],
+        defaultAdapter: null,
+        skipBuild: true,
+      });
+
+      expect(resBoth.oversized).toEqual([]);
+      expect(existsSync(join(outBoth, 'adapters', 'tailnet', 'index.html'))).toBe(true);
+      expect(existsSync(join(outBoth, 'adapters', 'wireguard', 'index.html'))).toBe(true);
+      expect(existsSync(join(outBoth, 'adapters', 'wireguard', 'assets', 'wireguard-efgh5678.wasm'))).toBe(true);
+      expect(resBoth.index.files.map((f) => f.path)).toEqual(
+        expect.arrayContaining([
+          'adapters/tailnet/index.html',
+          'adapters/tailnet/assets/tailnet-abcd1234.wasm',
+          'adapters/wireguard/index.html',
+          'adapters/wireguard/assets/wireguard-efgh5678.wasm',
+          'apps/t3/index.html',
+          'me3.json',
+        ]),
+      );
+
+      const parsedBoth = parseManifestJson(readFileSync(join(outBoth, 'me3.json')));
+      expect(parsedBoth?.adapters).toEqual(['tailnet', 'wireguard']);
+      expect(parsedBoth?.defaultNetworkAdapter).toBeUndefined();
+      expect(parsedBoth?.capabilities).toEqual(['tailnet', 'wireguard', 'cross-origin-isolated']);
+
+      // 2. WireGuard-only bundle with explicit defaultNetworkAdapter
+      const resWg = packBundle({
+        out: outWgOnly,
+        nexus: nexusDir,
+        tb: tbDir,
+        apps: [],
+        adapters: ['wireguard'],
+        defaultAdapter: 'wireguard',
+        skipBuild: true,
+      });
+
+      expect(resWg.oversized).toEqual([]);
+      expect(existsSync(join(outWgOnly, 'adapters', 'wireguard', 'index.html'))).toBe(true);
+      expect(existsSync(join(outWgOnly, 'adapters', 'tailnet'))).toBe(false);
+
+      const parsedWg = parseManifestJson(readFileSync(join(outWgOnly, 'me3.json')));
+      expect(parsedWg?.adapters).toEqual(['wireguard']);
+      expect(parsedWg?.defaultNetworkAdapter).toBe('wireguard');
+      expect(parsedWg?.capabilities).toEqual(['wireguard', 'cross-origin-isolated']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

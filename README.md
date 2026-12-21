@@ -60,7 +60,9 @@ Any static web app or OS build works out of the box if it contains an `index.htm
   "entry": "index.html",
   "description": "Personal desktop workspace",
   "versionLabel": "2025.04",
-  "capabilities": ["cross-origin-isolation"]
+  "capabilities": ["tailnet", "wireguard", "cross-origin-isolated"],
+  "adapters": ["tailnet", "wireguard"],
+  "defaultNetworkAdapter": "wireguard"
 }
 ```
 
@@ -119,18 +121,29 @@ Adding Forgejo/Gitea, Tailnet `tb-files`, S3/R2, or File System Access API local
 
 ### 1. Build a private bundle
 
-Use `pnpm pack:bundle` to build Nexus desktop (`NEXUS_BASE=./`), the shared Tailscale adapter (`/adapters/tailnet/`), and any `tailnet-browser` apps (`TB_BASE=./`) into `.bundle-out/` (gitignored), along with merged `_headers`, `me3.json`, and `me3-tree.json`:
+Use `pnpm pack:bundle` to build Nexus desktop (`NEXUS_BASE=./`), the network adapters (`/adapters/tailnet/` and `/adapters/wireguard/` by default), and any `tailnet-browser` apps (`TB_BASE=./`) into `.bundle-out/` (gitignored), along with merged `_headers`, `me3.json`, and `me3-tree.json`:
 
 ```sh
-# Default: Nexus desktop + tailnet adapter + files,remote apps
+# Default: Nexus desktop + tailnet & wireguard adapters + files,remote,cwc,t3 apps
 pnpm pack:bundle
 
-# Choose specific apps (supported: files,remote,pc,torrent,dc,cluster,tunnel)
-pnpm pack:bundle --apps files,remote,pc
+# Build a WireGuard-first fork bundle (sets VITE_DEFAULT_NETWORK_ADAPTER=wireguard & me3.json defaultNetworkAdapter)
+pnpm pack:bundle --default-adapter wireguard
+
+# Choose specific adapters (tailnet, wireguard, or none) and apps
+pnpm pack:bundle --adapters wireguard --default-adapter wireguard --apps pc,t3
 
 # Fast re-index without rebuilding dist/ outputs
 pnpm pack:bundle --skip-build
 ```
+
+### Network Stack: Tailnet & WireGuard
+
+Every default bundle ships both **Tailnet (Tailscale)** and **WireGuard** as first-class networking stacks—with **WireGuard requiring zero Tailscale account** (works offline out of the box in Instant Local VM Mode or with your own WireGuard peers and BYO relay):
+
+- **Switch inside Nexus OS:** Open **Settings → Network** (or click the taskbar network indicator) to switch between **WireGuard**, **Tailnet**, and **None** at any time.
+- **Switch at launch from `me3`:** Once connected, choose a stack in the compact **Network** selector next to **Boot OS** (saved in `localStorage`), or append `?adapter=wireguard` (`?adapter=tailnet`, `?adapter=none`) to the `/os/` URL.
+- **WireGuard-first forks:** Run `pnpm pack:bundle --default-adapter wireguard` so new devices boot directly into WireGuard by default without changing the portal URL.
 
 ### 2. Test locally (Custom Static Host & Mock GitHub API)
 

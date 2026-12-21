@@ -228,10 +228,23 @@
             <dt>API Rate Limit</dt>
             <dd id="stat-rate">&mdash;</dd>
           </div>
+          <div id="stat-adapters-row" class="stat stat-full hidden">
+            <dt>Network Adapters</dt>
+            <dd id="stat-adapters">&mdash;</dd>
+          </div>
         </dl>
 
         <div class="actions status-actions">
           <a id="btn-boot" class="btn accent disabled" href="#" aria-disabled="true">Boot OS</a>
+          <label id="network-pref-wrap" class="network-select-wrap hidden" for="network-adapter-select">
+            <span class="network-select-label">Network</span>
+            <select id="network-adapter-select" class="network-select" aria-label="Network Stack">
+              <option value="">Bundle default</option>
+              <option value="wireguard">WireGuard</option>
+              <option value="tailnet">Tailnet</option>
+              <option value="none">None</option>
+            </select>
+          </label>
           <button type="button" id="btn-sync" class="btn secondary" disabled>Sync Updates</button>
           <button type="button" id="btn-wipe" class="btn danger">Wipe Token &amp; Cache</button>
         </div>

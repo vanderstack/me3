@@ -4,6 +4,73 @@ import { join, posix } from 'node:path';
 
 export const GITHUB_MAX_BLOB_BYTES = 100 * 1024 * 1024;
 
+export const SUPPORTED_ADAPTERS = ['tailnet', 'wireguard'];
+export const DEFAULT_ADAPTERS = ['tailnet', 'wireguard'];
+export const VALID_DEFAULT_ADAPTERS = ['tailnet', 'wireguard', 'none'];
+
+const SUPPORTED_ADAPTERS_SET = new Set(SUPPORTED_ADAPTERS);
+const VALID_DEFAULT_ADAPTERS_SET = new Set(VALID_DEFAULT_ADAPTERS);
+
+/**
+ * Parse and validate a comma-separated `--adapters` value (`tailnet,wireguard`, `wireguard`, or `none`).
+ */
+export function parseAdaptersList(rawValue) {
+  if (typeof rawValue !== 'string') {
+    throw new Error('--adapters requires a comma-separated list');
+  }
+  const trimmed = rawValue.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'none') {
+    return [];
+  }
+
+  const seen = new Set();
+  const parsed = [];
+  for (const rawPart of trimmed.split(',')) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    const normalized = part.toLowerCase();
+    if (normalized === 'none') {
+      throw new Error('Cannot combine "none" with other adapters in --adapters');
+    }
+    if (!SUPPORTED_ADAPTERS_SET.has(normalized)) {
+      throw new Error(
+        `Unsupported adapter "${part}". Supported adapters: ${SUPPORTED_ADAPTERS.join(', ')} (or none)`,
+      );
+    }
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      parsed.push(normalized);
+    }
+  }
+  return parsed;
+}
+
+/**
+ * Validate an optional `--default-adapter` value against supported ids and the bundled adapters list.
+ */
+export function validateDefaultAdapter(rawValue, includedAdapters = DEFAULT_ADAPTERS) {
+  if (rawValue === null || rawValue === undefined) {
+    return null;
+  }
+  if (typeof rawValue !== 'string' || !rawValue.trim()) {
+    throw new Error(
+      `--default-adapter requires an adapter id (${VALID_DEFAULT_ADAPTERS.join(', ')})`,
+    );
+  }
+  const normalized = rawValue.trim().toLowerCase();
+  if (!VALID_DEFAULT_ADAPTERS_SET.has(normalized)) {
+    throw new Error(
+      `Unsupported default adapter "${rawValue.trim()}". Supported values: ${VALID_DEFAULT_ADAPTERS.join(', ')}`,
+    );
+  }
+  if (normalized !== 'none' && !includedAdapters.includes(normalized)) {
+    throw new Error(
+      `Default adapter "${normalized}" must be included in --adapters (${includedAdapters.length ? includedAdapters.join(', ') : 'none'})`,
+    );
+  }
+  return normalized;
+}
+
 export const DEFAULT_PC_HEADERS = `# Cross-origin isolation for /apps/pc/* (SharedArrayBuffer)
 /apps/pc/*
   Cross-Origin-Opener-Policy: same-origin

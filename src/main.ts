@@ -1,6 +1,15 @@
 import './style.css';
 import { getDefaultGitHubConfig } from './core/defaults';
 import { parseHeadersFile, type HeaderRule } from './core/headers';
+import {
+  buildBootUrl,
+  formatAdapterName,
+  formatBundleAdapters,
+  loadNetworkAdapterPref,
+  normalizeNetworkAdapterPref,
+  saveNetworkAdapterPref,
+  type NetworkAdapterPref,
+} from './core/network-pref';
 import type { BootState } from './core/router';
 import {
   clearAllStorage,
@@ -61,8 +70,12 @@ const statFiles = document.getElementById('stat-files') as HTMLElement;
 const statCache = document.getElementById('stat-cache') as HTMLElement;
 const statSha = document.getElementById('stat-sha') as HTMLElement;
 const statRate = document.getElementById('stat-rate') as HTMLElement;
+const statAdaptersRow = document.getElementById('stat-adapters-row') as HTMLElement;
+const statAdapters = document.getElementById('stat-adapters') as HTMLElement;
 
 const bootBtn = document.getElementById('btn-boot') as HTMLAnchorElement;
+const networkPrefWrap = document.getElementById('network-pref-wrap') as HTMLElement;
+const networkAdapterSelect = document.getElementById('network-adapter-select') as HTMLSelectElement;
 const syncBtn = document.getElementById('btn-sync') as HTMLButtonElement;
 const wipeBtn = document.getElementById('btn-wipe') as HTMLButtonElement;
 
@@ -70,6 +83,7 @@ let activeState: BootState | null = null;
 let loadedVault: SealedVault | null = null;
 let lastRateLimit: number | undefined;
 let swReady = false;
+let selectedNetworkAdapter: NetworkAdapterPref = loadNetworkAdapterPref();
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -180,11 +194,14 @@ function setSwStatus(state: 'ready' | 'pending' | 'error', text: string): void {
 }
 
 function updateBootAvailability(): void {
-  const canBoot = swReady && Boolean(activeState);
-  bootBtn.href = canBoot ? BOOT_URL : '#';
+  const connected = Boolean(activeState);
+  const canBoot = swReady && connected;
+  bootBtn.href = canBoot ? buildBootUrl(BOOT_URL, selectedNetworkAdapter) : '#';
   bootBtn.classList.toggle('disabled', !canBoot);
   bootBtn.setAttribute('aria-disabled', String(!canBoot));
-  syncBtn.disabled = !activeState;
+  networkPrefWrap.classList.toggle('hidden', !connected);
+  networkAdapterSelect.disabled = !connected;
+  syncBtn.disabled = !connected;
 }
 
 function sourceLabel(source: AnyProviderConfig): string {
@@ -198,12 +215,19 @@ async function renderStatus(): Promise<void> {
   const cachedBlobs = await getCachedBlobCount();
   statCache.textContent = String(cachedBlobs);
 
+  const defaultOption = networkAdapterSelect.querySelector<HTMLOptionElement>('option[value=""]');
+
   if (!activeState) {
     statSource.textContent = 'Not connected';
     statManifest.textContent = '—';
     statFiles.textContent = '—';
     statSha.textContent = '—';
     statRate.textContent = '—';
+    statAdapters.textContent = '—';
+    statAdaptersRow.classList.add('hidden');
+    if (defaultOption) {
+      defaultOption.textContent = 'Bundle default';
+    }
     updateBootAvailability();
     return;
   }
@@ -220,6 +244,22 @@ async function renderStatus(): Promise<void> {
   } else {
     const hasIndex = activeState.tree.some((e) => e.path === 'index.html');
     statManifest.textContent = hasIndex ? 'Static bundle → /index.html' : 'No me3.json or index.html';
+  }
+
+  const adaptersSummary = formatBundleAdapters(activeState.manifest);
+  if (adaptersSummary !== null) {
+    statAdapters.textContent = adaptersSummary;
+    statAdaptersRow.classList.remove('hidden');
+  } else {
+    statAdapters.textContent = '—';
+    statAdaptersRow.classList.add('hidden');
+  }
+
+  if (defaultOption) {
+    const manifestDefault = activeState.manifest?.defaultNetworkAdapter;
+    defaultOption.textContent = manifestDefault
+      ? `Bundle default (${formatAdapterName(manifestDefault)})`
+      : 'Bundle default';
   }
 
   updateBootAvailability();
@@ -438,6 +478,13 @@ httpForm.addEventListener('submit', async (event) => {
     httpConnectBtn.disabled = false;
     httpConnectBtn.textContent = 'Connect & Verify';
   }
+});
+
+networkAdapterSelect.value = selectedNetworkAdapter;
+networkAdapterSelect.addEventListener('change', () => {
+  selectedNetworkAdapter = normalizeNetworkAdapterPref(networkAdapterSelect.value);
+  saveNetworkAdapterPref(selectedNetworkAdapter);
+  updateBootAvailability();
 });
 
 syncBtn.addEventListener('click', async () => {

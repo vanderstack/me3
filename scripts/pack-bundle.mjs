@@ -4,16 +4,35 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  DEFAULT_ADAPTERS,
   DEFAULT_PC_HEADERS,
   formatMegabytes,
   GITHUB_MAX_BLOB_BYTES,
   mergeHeadersFiles,
+  parseAdaptersList,
   scopeHeadersText,
+  SUPPORTED_ADAPTERS,
+  VALID_DEFAULT_ADAPTERS,
+  validateDefaultAdapter,
   writeTreeIndex,
 } from './pack-lib.mjs';
 
 const SUPPORTED_TB_APPS = new Set(['files', 'remote', 'pc', 'cwc', 't3', 'torrent', 'dc', 'cluster', 'tunnel']);
 const DEFAULT_APPS = ['files', 'remote', 'cwc', 't3'];
+const ADAPTER_CONFIG = {
+  tailnet: {
+    pkgFilter: 'adapter',
+    srcDir: ['apps', 'adapter', 'dist'],
+    destDir: ['adapters', 'tailnet'],
+    label: 'tailnet adapter',
+  },
+  wireguard: {
+    pkgFilter: 'wireguard-adapter',
+    srcDir: ['apps', 'wireguard-adapter', 'dist'],
+    destDir: ['adapters', 'wireguard'],
+    label: 'wireguard adapter',
+  },
+};
 const DROP_T3_UI_LOCALES = [
   'ru', 'ja', 'pl', 'fr', 'de', 'ko', 'es', 'pt-BR', 'sv', 'zh',
   'it', 'nl', 'tr', 'vi', 'uk', 'ar', 'hi', 'cs', 'id', 'th',
@@ -41,9 +60,13 @@ Options:
   --out <dir>       Output bundle directory (default: .bundle-out)
   --nexus <dir>     Path to nexus repo (default: ../nexus)
   --tb <dir>        Path to tailnet-browser repo (default: ../tailnet-browser)
-  --apps <list>     Comma-separated TB apps to bundle (default: files,remote,cwc,t3)
-                    Supported: ${[...SUPPORTED_TB_APPS].join(', ')}
-  --t3-client <dir> Optional path to T3 Web UI static client dir (copied slimmed to apps/t3/ui/)
+  --apps <list>            Comma-separated TB apps to bundle (default: files,remote,cwc,t3)
+                           Supported: ${[...SUPPORTED_TB_APPS].join(', ')} (or none)
+  --adapters <list>        Comma-separated network adapters to bundle (default: ${DEFAULT_ADAPTERS.join(',')})
+                           Supported: ${SUPPORTED_ADAPTERS.join(', ')} (or none)
+  --default-adapter <id>   Optional default network adapter (${VALID_DEFAULT_ADAPTERS.join(' | ')})
+                           Passed as VITE_DEFAULT_NETWORK_ADAPTER to Nexus and written to me3.json
+  --t3-client <dir>        Optional path to T3 Web UI static client dir (copied slimmed to apps/t3/ui/)
   --skip-build      Reuse existing dist/ directories without rebuilding
   -h, --help        Show this help message
 `);
@@ -56,6 +79,8 @@ export function parseArgs(argv) {
     nexus: resolve(me3Root, '..', 'nexus'),
     tb: resolve(me3Root, '..', 'tailnet-browser'),
     apps: [...DEFAULT_APPS],
+    adapters: [...DEFAULT_ADAPTERS],
+    defaultAdapter: null,
     t3Client: null,
     skipBuild: false,
     help: false,
@@ -104,6 +129,20 @@ export function parseArgs(argv) {
       i++;
       continue;
     }
+    if (arg === '--adapters') {
+      if (next === undefined) throw new Error('--adapters requires a comma-separated list');
+      opts.adapters = parseAdaptersList(next);
+      i++;
+      continue;
+    }
+    if (arg === '--default-adapter') {
+      if (!next) {
+        throw new Error(`--default-adapter requires an adapter id (${VALID_DEFAULT_ADAPTERS.join(', ')})`);
+      }
+      opts.defaultAdapter = next;
+      i++;
+      continue;
+    }
     if (arg === '--t3-client') {
       if (!next) throw new Error('--t3-client requires a directory path');
       opts.t3Client = resolve(process.cwd(), next);
@@ -118,6 +157,8 @@ export function parseArgs(argv) {
       throw new Error(`Unsupported app "${app}". Supported apps: ${[...SUPPORTED_TB_APPS].join(', ')}`);
     }
   }
+
+  opts.defaultAdapter = validateDefaultAdapter(opts.defaultAdapter, opts.adapters);
 
   return opts;
 }
@@ -157,7 +198,18 @@ function copyDist(srcDist, destDir, label) {
 }
 
 export function packBundle(opts) {
-  const { out: outDir, nexus: nexusDir, tb: tbDir, apps, skipBuild } = opts;
+  const {
+    out: outDir,
+    nexus: nexusDir,
+    tb: tbDir,
+    apps = [...DEFAULT_APPS],
+    adapters: rawAdapters = [...DEFAULT_ADAPTERS],
+    defaultAdapter: rawDefaultAdapter = null,
+    skipBuild = false,
+  } = opts;
+
+  const adapters = Array.isArray(rawAdapters) ? parseAdaptersList(rawAdapters.join(',')) : parseAdaptersList(rawAdapters);
+  const defaultAdapter = validateDefaultAdapter(rawDefaultAdapter, adapters);
 
   if (!existsSync(nexusDir)) {
     throw new Error(`Nexus repo not found at ${nexusDir}`);
@@ -168,17 +220,24 @@ export function packBundle(opts) {
 
   // 1. Build Nexus desktop
   if (!skipBuild) {
+    const nexusEnv = { NEXUS_BASE: './' };
+    if (defaultAdapter) {
+      nexusEnv.VITE_DEFAULT_NETWORK_ADAPTER = defaultAdapter;
+    }
     runCmd('pnpm', ['--filter', '@vanderstack/nexus-desktop', 'build'], {
       cwd: nexusDir,
-      env: { NEXUS_BASE: './' },
+      env: nexusEnv,
     });
   }
 
-  // 2. Build tailnet-browser shared Tailscale adapter
+  // 2. Build requested network adapters
   if (!skipBuild) {
-    runCmd('pnpm', ['--filter', 'adapter', 'build'], {
-      cwd: tbDir,
-    });
+    for (const adapter of adapters) {
+      const cfg = ADAPTER_CONFIG[adapter];
+      runCmd('pnpm', ['--filter', cfg.pkgFilter, 'build'], {
+        cwd: tbDir,
+      });
+    }
   }
 
   // 3. Build requested tailnet-browser apps
@@ -204,7 +263,10 @@ export function packBundle(opts) {
   mkdirSync(outDir, { recursive: true });
 
   copyDist(join(nexusDir, 'apps', 'desktop', 'dist'), outDir, 'nexus desktop');
-  copyDist(join(tbDir, 'apps', 'adapter', 'dist'), join(outDir, 'adapters', 'tailnet'), 'tailnet adapter');
+  for (const adapter of adapters) {
+    const cfg = ADAPTER_CONFIG[adapter];
+    copyDist(join(tbDir, ...cfg.srcDir), join(outDir, ...cfg.destDir), cfg.label);
+  }
 
   for (const app of apps) {
     copyDist(join(tbDir, 'apps', app, 'dist'), join(outDir, 'apps', app), `tb app "${app}"`);
@@ -241,13 +303,18 @@ export function packBundle(opts) {
   const nexusSha = gitShortSha(nexusDir);
   const tbSha = gitShortSha(tbDir);
   const versionLabel = `${nexusSha}+${tbSha}`;
+  const adapterDesc = adapters.length
+    ? `${adapters.join(' + ')} adapter${adapters.length > 1 ? 's' : ''}`
+    : 'no network adapters';
   const manifest = {
     version: 1,
     name: 'Nexus OS',
     entry: 'index.html',
-    description: `Self-hosted Nexus OS desktop with Tailnet adapter${apps.length ? ` and apps (${apps.join(', ')})` : ''}`,
+    description: `Self-hosted Nexus OS desktop with ${adapterDesc}${apps.length ? ` and apps (${apps.join(', ')})` : ''}`,
     versionLabel,
-    capabilities: ['tailnet', 'cross-origin-isolated'],
+    capabilities: [...adapters, 'cross-origin-isolated'],
+    adapters: [...adapters],
+    ...(defaultAdapter ? { defaultNetworkAdapter: defaultAdapter } : {}),
   };
   writeFileSync(join(outDir, 'me3.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
@@ -261,6 +328,10 @@ export function packBundle(opts) {
   console.log(`Output:       ${outDir}`);
   console.log(`Version:      ${versionLabel}`);
   console.log(`Commit SHA:   ${index.commitSha}`);
+  console.log(`Adapters:     ${adapters.length ? adapters.join(', ') : '(none)'}`);
+  if (defaultAdapter) {
+    console.log(`Default Net:  ${defaultAdapter}`);
+  }
   console.log(`TB Apps:      ${apps.length ? apps.join(', ') : '(none)'}`);
   console.log(`Files:        ${index.files.length}`);
   console.log(`Total size:   ${formatMegabytes(index.totalBytes)} (${index.totalBytes} bytes)`);

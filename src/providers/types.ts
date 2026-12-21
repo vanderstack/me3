@@ -14,6 +14,8 @@ export interface Me3Manifest {
   description?: string;
   versionLabel?: string;
   capabilities?: string[];
+  adapters?: string[];
+  defaultNetworkAdapter?: string;
 }
 
 export interface ResolvedTree {
@@ -87,6 +89,15 @@ export function parseManifestJson(bytes: Uint8Array): Me3Manifest | undefined {
     if (typeof raw.versionLabel === 'string') manifest.versionLabel = raw.versionLabel;
     if (Array.isArray(raw.capabilities)) {
       manifest.capabilities = raw.capabilities.filter((c): c is string => typeof c === 'string');
+    }
+    if (Array.isArray(raw.adapters)) {
+      manifest.adapters = raw.adapters
+        .filter((a): a is string => typeof a === 'string')
+        .map((a) => a.trim())
+        .filter(Boolean);
+    }
+    if (typeof raw.defaultNetworkAdapter === 'string' && raw.defaultNetworkAdapter.trim()) {
+      manifest.defaultNetworkAdapter = raw.defaultNetworkAdapter.trim();
     }
     return manifest;
   } catch {
