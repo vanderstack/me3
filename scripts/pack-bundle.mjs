@@ -12,8 +12,8 @@ import {
   writeTreeIndex,
 } from './pack-lib.mjs';
 
-const SUPPORTED_TB_APPS = new Set(['files', 'remote', 'pc', 'cwc', 'torrent', 'dc', 'cluster', 'tunnel']);
-const DEFAULT_APPS = ['files', 'remote', 'cwc'];
+const SUPPORTED_TB_APPS = new Set(['files', 'remote', 'pc', 'cwc', 't3', 'torrent', 'dc', 'cluster', 'tunnel']);
+const DEFAULT_APPS = ['files', 'remote', 'cwc', 't3'];
 
 function printUsage() {
   console.log(`Usage: node scripts/pack-bundle.mjs [options]
