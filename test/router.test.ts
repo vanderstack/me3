@@ -38,6 +38,8 @@ function makeState(): BootState {
       { path: 'index.html', sha: 'sha-html', size: 20 },
       { path: 'apps/pc/index.html', sha: 'sha-pc-html', size: 22 },
       { path: 'apps/pc/qemu.wasm', sha: 'sha-wasm', size: 4 },
+      { path: 'assets/shell-D08aciQ8.js', sha: 'sha-js', size: 12 },
+      { path: 'apps/pc/t3vm/qemu-system-x86_64.data.0.gz', sha: 'sha-gz', size: 8 },
     ],
     commitSha: 'commit-1',
     updatedAt: 1700000000000,
@@ -212,5 +214,34 @@ describe('handleBootRequest', () => {
     expect(Array.from(new Uint8Array(await missRes.arrayBuffer()))).toEqual([1, 2, 3, 4]);
     resolvePut?.();
     await Promise.all(waitUntilCalls);
+  });
+
+  it('marks content-hashed assets and split VM data parts as immutable while keeping HTML no-store', async () => {
+    const state = makeState();
+    const mockFetch = vi.fn(async () => new Response('ok', { status: 200 }));
+
+    const jsRes = await handleBootRequest({
+      request: new Request('https://vanderstack.github.io/me3/os/assets/shell-D08aciQ8.js'),
+      mountPrefix: '/me3/os/',
+      state,
+      fetchFn: mockFetch,
+    });
+    expect(jsRes.headers.get('Cache-Control')).toBe('public, max-age=31536000, immutable');
+
+    const gzRes = await handleBootRequest({
+      request: new Request('https://vanderstack.github.io/me3/os/apps/pc/t3vm/qemu-system-x86_64.data.0.gz'),
+      mountPrefix: '/me3/os/',
+      state,
+      fetchFn: mockFetch,
+    });
+    expect(gzRes.headers.get('Cache-Control')).toBe('public, max-age=31536000, immutable');
+
+    const unhashedRes = await handleBootRequest({
+      request: new Request('https://vanderstack.github.io/me3/os/apps/pc/qemu.wasm'),
+      mountPrefix: '/me3/os/',
+      state,
+      fetchFn: mockFetch,
+    });
+    expect(unhashedRes.headers.get('Cache-Control')).toBe('no-cache');
   });
 });

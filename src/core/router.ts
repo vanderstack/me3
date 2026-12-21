@@ -36,15 +36,35 @@ function blobCacheKey(sha: string): string {
   return `https://me3-blob.invalid/${encodeURIComponent(sha)}`;
 }
 
+const treeIndexCache = new WeakMap<readonly TreeEntry[], Map<string, TreeEntry>>();
+
+function getTreeIndex(entries: readonly TreeEntry[]): Map<string, TreeEntry> {
+  let byPath = treeIndexCache.get(entries);
+  if (!byPath) {
+    byPath = new Map<string, TreeEntry>();
+    for (const entry of entries) {
+      byPath.set(entry.path, entry);
+    }
+    treeIndexCache.set(entries, byPath);
+  }
+  return byPath;
+}
+
+function isContentHashedPath(path: string): boolean {
+  // Vite hashed chunks (e.g. assets/shell-D08aciQ8.js, assets/tailnet-desktop-DTqsVyPK.wasm)
+  // or split VM data chunks (t3vm/qemu-system-x86_64.data.0.gz)
+  return (
+    /(?:^|\/)assets\/[^/]+-[A-Za-z0-9_-]{8}\.[a-z0-9]{1,8}$/i.test(path) ||
+    /\.data\.\d+(?:\.gz)?$/i.test(path)
+  );
+}
+
 function findTreeEntry(
   entries: readonly TreeEntry[],
   relPath: string,
   manifest?: Me3Manifest,
 ): { entry?: TreeEntry; redirectDir?: string } {
-  const byPath = new Map<string, TreeEntry>();
-  for (const entry of entries) {
-    byPath.set(entry.path, entry);
-  }
+  const byPath = getTreeIndex(entries);
 
   if (relPath === '') {
     const rootEntry = manifest?.entry || 'index.html';
@@ -180,6 +200,8 @@ export async function handleBootRequest(options: HandleBootRequestOptions): Prom
 
   if (contentType.startsWith('text/html')) {
     responseHeaders.set('Cache-Control', 'no-store');
+  } else if (isContentHashedPath(entry.path)) {
+    responseHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
   } else {
     responseHeaders.set('Cache-Control', 'no-cache');
   }
