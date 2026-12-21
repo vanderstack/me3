@@ -20,7 +20,63 @@
         </div>
       </header>
 
-      <section class="card" aria-label="Source configuration">
+      <section id="vault-card" class="card vault-card hidden" aria-label="Quick unlock">
+        <div class="vault-header">
+          <div>
+            <h2>Quick Unlock</h2>
+            <p class="vault-target">
+              Sealed repository: <code id="vault-repo-label">owner/me3-os@main</code>
+            </p>
+          </div>
+          <span class="pill ok">Vault ready</span>
+        </div>
+
+        <div id="vault-error" class="banner error hidden" role="alert"></div>
+        <div id="vault-info" class="banner info hidden" role="status"></div>
+
+        <form id="vault-form" class="form" autocomplete="on">
+          <div class="sr-only">
+            <label for="vault-username">Vault repository</label>
+            <input
+              id="vault-username"
+              name="username"
+              type="text"
+              autocomplete="username"
+              readonly
+              tabindex="-1"
+              value=""
+            />
+          </div>
+
+          <div class="field">
+            <label for="vault-passphrase">Unlock Passphrase</label>
+            <div class="secret-wrap">
+              <input
+                id="vault-passphrase"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="Unlock passphrase"
+                required
+                spellcheck="false"
+              />
+              <button type="button" class="btn-ghost toggle-secret" data-target="vault-passphrase" aria-label="Reveal passphrase">
+                Show
+              </button>
+            </div>
+            <p class="privacy-note">
+              Decrypted locally in your browser via WebCrypto (PBKDF2-SHA256 + AES-256-GCM). Autofill works seamlessly with iOS Keychain / Face ID, 1Password, and Bitwarden.
+            </p>
+          </div>
+
+          <div class="actions">
+            <button type="submit" id="btn-vault-unlock" class="btn primary">Unlock &amp; Connect</button>
+            <button type="button" id="btn-toggle-manual" class="btn-ghost" aria-expanded="false">Connect another source</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="manual-source-card" class="card" aria-label="Source configuration">
         <div class="tabs-header">
           <div class="tabs" role="tablist" aria-label="Source provider">
             <button type="button" role="tab" id="tab-github" class="tab active" aria-selected="true" data-provider="github">

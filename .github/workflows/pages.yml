@@ -51,10 +51,22 @@ jobs:
       - name: Typecheck, test, and build
         env:
           ME3_BASE: ${{ inputs.base_path || format('/{0}/', github.event.repository.name) }}
+          VITE_ME3_DEFAULT_REPO: ${{ vars.ME3_DEFAULT_REPO || format('{0}/me3-os', github.repository_owner) }}
+          VITE_ME3_DEFAULT_REF: ${{ vars.ME3_DEFAULT_REF || 'main' }}
+          VITE_ME3_DEFAULT_ROOT_PATH: ${{ vars.ME3_DEFAULT_ROOT_PATH || '' }}
         run: |
           pnpm typecheck
           pnpm test
           pnpm build
+
+      - name: Seal optional private vault
+        env:
+          ME3_PAT: ${{ secrets.ME3_PAT }}
+          ME3_UNLOCK_PASSPHRASE: ${{ secrets.ME3_UNLOCK_PASSPHRASE }}
+          ME3_DEFAULT_REPO: ${{ vars.ME3_DEFAULT_REPO || format('{0}/me3-os', github.repository_owner) }}
+          ME3_DEFAULT_REF: ${{ vars.ME3_DEFAULT_REF || 'main' }}
+          ME3_DEFAULT_ROOT_PATH: ${{ vars.ME3_DEFAULT_ROOT_PATH || '' }}
+        run: node scripts/seal-vault.mjs --out dist/vault.enc.json
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

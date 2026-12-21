@@ -10,12 +10,34 @@ Host it anywhere static files can be served (such as GitHub Pages), point it at 
 
 ---
 
-## Connecting a Private GitHub Repository
+## Fork Convention (`{owner}/me3-os`) & Quick Unlock Vault
+
+`me3` is designed to be forked and deployed to GitHub Pages with zero manual configuration:
+
+- **Default repository convention**: when hosted on `https://<owner>.github.io/me3/`, the portal automatically defaults to **`<owner>/me3-os`** (overridable at build time via repository variables `ME3_DEFAULT_REPO`, `ME3_DEFAULT_REF`, and `ME3_DEFAULT_ROOT_PATH`).
+- **Optional Build-Time Sealed Vault (`vault.enc.json`)**: if you want 1-tap **Quick Unlock** on phones and desktops (with iOS Keychain / Face ID, 1Password, or Bitwarden autofill) without pasting a PAT on every new device, configure two GitHub Actions Secrets on your `me3` repository:
+  1. **`ME3_PAT`** — a GitHub **Fine-Grained Personal Access Token** scoped **read-only (`Contents: Read`)** to your private `<owner>/me3-os` repository.
+  2. **`ME3_UNLOCK_PASSPHRASE`** — a strong passphrase (**minimum 12 characters**; save it in your password manager / iOS Keychain for Face ID unlock).
+
+When both secrets are present, `.github/workflows/pages.yml` runs `node scripts/seal-vault.mjs --out dist/vault.enc.json`, encrypting your PAT with **WebCrypto PBKDF2-SHA256 (`600,000` iterations) + AES-256-GCM** and AAD-binding the repository metadata (`repo`, `ref`, `rootPath`). When the secrets are **not** configured (such as on a fresh fork), the workflow skips `vault.enc.json` cleanly and pre-fills `<owner>/me3-os` in the manual form.
+
+You can also seal a vault locally for testing:
+
+```sh
+ME3_PAT="<read-only-pat>" \
+ME3_UNLOCK_PASSPHRASE="<strong-passphrase-12-plus-chars>" \
+ME3_DEFAULT_REPO="<owner>/me3-os" \
+pnpm seal:vault -- --out dist/vault.enc.json
+```
+
+---
+
+## Connecting a Private GitHub Repository Manually
 
 1. Open your deployed `me3` portal (e.g. `https://<user>.github.io/me3/`).
-2. Select **Private GitHub Repo**.
+2. Select **Private GitHub Repo** (if Quick Unlock is active, click **Connect another source** to reveal the manual tabs).
 3. Enter:
-   - **Repository**: `owner/repo` or `https://github.com/owner/repo`
+   - **Repository**: pre-filled with `<owner>/me3-os` by default, or enter any `owner/repo` / `https://github.com/owner/repo`
    - **Branch, Tag, or Commit**: e.g. `main`
    - **Subdirectory** *(optional)*: e.g. `dist` if your built bundle lives in a folder
    - **Personal Access Token**: a GitHub **Fine-Grained PAT** scoped to that single repository with **Contents: Read** permission (leave empty for public repos).

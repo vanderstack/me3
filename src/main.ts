@@ -1,4 +1,5 @@
 import './style.css';
+import { getDefaultGitHubConfig } from './core/defaults';
 import { parseHeadersFile, type HeaderRule } from './core/headers';
 import type { BootState } from './core/router';
 import {
@@ -7,6 +8,7 @@ import {
   loadBootState,
   saveBootState,
 } from './core/storage';
+import { parseSealedVault, unsealVault, type SealedVault } from './core/vault';
 import {
   getProvider,
   parseGitHubRepoInput,
@@ -21,6 +23,17 @@ const BASE_URL = import.meta.env.BASE_URL.endsWith('/')
   ? import.meta.env.BASE_URL
   : `${import.meta.env.BASE_URL}/`;
 const BOOT_URL = `${BASE_URL}os/`;
+
+const vaultCard = document.getElementById('vault-card') as HTMLElement;
+const vaultRepoLabel = document.getElementById('vault-repo-label') as HTMLElement;
+const vaultErrorBanner = document.getElementById('vault-error') as HTMLDivElement;
+const vaultInfoBanner = document.getElementById('vault-info') as HTMLDivElement;
+const vaultForm = document.getElementById('vault-form') as HTMLFormElement;
+const vaultUsernameInput = document.getElementById('vault-username') as HTMLInputElement;
+const vaultPassphraseInput = document.getElementById('vault-passphrase') as HTMLInputElement;
+const vaultUnlockBtn = document.getElementById('btn-vault-unlock') as HTMLButtonElement;
+const toggleManualBtn = document.getElementById('btn-toggle-manual') as HTMLButtonElement;
+const manualSourceCard = document.getElementById('manual-source-card') as HTMLElement;
 
 const tabGithub = document.getElementById('tab-github') as HTMLButtonElement;
 const tabHttp = document.getElementById('tab-http') as HTMLButtonElement;
@@ -54,6 +67,7 @@ const syncBtn = document.getElementById('btn-sync') as HTMLButtonElement;
 const wipeBtn = document.getElementById('btn-wipe') as HTMLButtonElement;
 
 let activeState: BootState | null = null;
+let loadedVault: SealedVault | null = null;
 let lastRateLimit: number | undefined;
 let swReady = false;
 
@@ -84,6 +98,50 @@ function showInfo(message: string): void {
 function clearBanners(): void {
   errorBanner.classList.add('hidden');
   infoBanner.classList.add('hidden');
+  vaultErrorBanner.classList.add('hidden');
+  vaultInfoBanner.classList.add('hidden');
+}
+
+function showVaultError(message: string): void {
+  vaultInfoBanner.classList.add('hidden');
+  vaultErrorBanner.textContent = message;
+  vaultErrorBanner.classList.remove('hidden');
+}
+
+function showVaultInfo(message: string): void {
+  vaultErrorBanner.classList.add('hidden');
+  vaultInfoBanner.textContent = message;
+  vaultInfoBanner.classList.remove('hidden');
+}
+
+function setManualSourceVisible(visible: boolean): void {
+  manualSourceCard.classList.toggle('hidden', !visible);
+  toggleManualBtn.setAttribute('aria-expanded', String(visible));
+  toggleManualBtn.textContent = visible ? 'Hide manual source' : 'Connect another source';
+}
+
+function applyDefaultGitHubForm(): void {
+  const defaults = getDefaultGitHubConfig();
+  if (!ghRepoInput.value.trim() && defaults.repo) {
+    ghRepoInput.value = defaults.repo;
+  }
+  if (!ghRefInput.value.trim() || ghRefInput.value.trim() === 'main') {
+    ghRefInput.value = defaults.ref;
+  }
+  if (!ghSubdirInput.value.trim() && defaults.rootPath) {
+    ghSubdirInput.value = defaults.rootPath;
+  }
+}
+
+async function loadSealedVault(): Promise<SealedVault | null> {
+  try {
+    const res = await fetch(`${BASE_URL}vault.enc.json`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const raw: unknown = await res.json();
+    return parseSealedVault(raw);
+  } catch {
+    return null;
+  }
 }
 
 function setActiveTab(provider: ProviderId): void {
@@ -262,6 +320,52 @@ async function registerServiceWorker(): Promise<void> {
 tabGithub.addEventListener('click', () => setActiveTab('github'));
 tabHttp.addEventListener('click', () => setActiveTab('http'));
 
+toggleManualBtn.addEventListener('click', () => {
+  const isHidden = manualSourceCard.classList.contains('hidden');
+  setManualSourceVisible(isHidden);
+});
+
+vaultForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  clearBanners();
+  if (!loadedVault) {
+    showVaultError('No sealed vault is available.');
+    return;
+  }
+
+  const passphrase = vaultPassphraseInput.value;
+  if (!passphrase) {
+    showVaultError('Enter your unlock passphrase.');
+    return;
+  }
+
+  vaultUnlockBtn.disabled = true;
+  vaultUnlockBtn.textContent = 'Unlocking…';
+  try {
+    const payload = await unsealVault(loadedVault, passphrase);
+    const source: AnyProviderConfig = {
+      provider: 'github',
+      config: {
+        owner: payload.owner,
+        repo: payload.repo,
+        ref: payload.ref,
+        rootPath: payload.rootPath,
+        token: payload.token,
+        apiBase: payload.apiBase,
+      },
+    };
+    const summary = await connectSource(source);
+    vaultPassphraseInput.value = '';
+    const label = summary.manifest ? summary.manifest.name : summary.label;
+    showVaultInfo(`Unlocked and connected to ${label} (${summary.fileCount} files, ${formatBytes(summary.totalBytes)}). Ready to boot.`);
+  } catch (err) {
+    showVaultError(err instanceof Error ? err.message : String(err));
+  } finally {
+    vaultUnlockBtn.disabled = false;
+    vaultUnlockBtn.textContent = 'Unlock & Connect';
+  }
+});
+
 for (const btn of document.querySelectorAll<HTMLButtonElement>('.toggle-secret')) {
   btn.addEventListener('click', () => {
     const targetId = btn.dataset.target;
@@ -366,15 +470,41 @@ wipeBtn.addEventListener('click', async () => {
   lastRateLimit = undefined;
   ghTokenInput.value = '';
   httpTokenInput.value = '';
+  vaultPassphraseInput.value = '';
   await renderStatus();
-  showInfo('Wiped saved credentials, repository index, and cached blobs from this browser.');
+  if (loadedVault) {
+    showVaultInfo('Wiped saved credentials, repository index, and cached blobs from this browser.');
+  } else {
+    showInfo('Wiped saved credentials, repository index, and cached blobs from this browser.');
+  }
 });
 
 async function init(): Promise<void> {
-  activeState = await loadBootState().catch(() => null);
+  const [savedState, vault] = await Promise.all([
+    loadBootState().catch(() => null),
+    loadSealedVault(),
+  ]);
+  activeState = savedState;
+  loadedVault = vault;
+
   if (activeState) {
     populateFormsFromState(activeState);
+  } else {
+    applyDefaultGitHubForm();
   }
+
+  if (loadedVault) {
+    const targetLabel = `${loadedVault.repo}@${loadedVault.ref}${loadedVault.rootPath ? `/${loadedVault.rootPath}` : ''}`;
+    vaultRepoLabel.textContent = targetLabel;
+    vaultUsernameInput.value = loadedVault.repo;
+    vaultCard.classList.remove('hidden');
+    const showManual = Boolean(activeState && activeState.source.provider !== 'github');
+    setManualSourceVisible(showManual);
+  } else {
+    vaultCard.classList.add('hidden');
+    manualSourceCard.classList.remove('hidden');
+  }
+
   await renderStatus();
   await registerServiceWorker();
 }

@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "pack:bundle": "node scripts/pack-bundle.mjs",
-    "serve:bundle": "node scripts/serve-bundle.mjs"
+    "serve:bundle": "node scripts/serve-bundle.mjs",
+    "seal:vault": "node scripts/seal-vault.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
