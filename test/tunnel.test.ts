@@ -60,11 +60,12 @@ describe('me3 tunnel helpers', () => {
     expect(out).toContain('url(//cdn.example.com/a.woff2)');
   });
 
-  it('generates valid JS shim script with tunnel prefix and WebSocket bridge', () => {
+  it('generates valid JS shim script with tunnel prefix, WebSocket bridge, and reload/escape guard', () => {
     const script = buildTunnelShimScript('/me3/tunnel/t3/', 't3');
     expect(script).toContain('"/me3/tunnel/t3/"');
     expect(script).toContain('"t3"');
     expect(script).toContain('me3TunnelWs');
+    expect(script).toContain('me3TunnelNav');
     expect(script).toContain('Me3TunnelWebSocket');
     // Confirm it parses cleanly as JS
     expect(() => new Function(script)).not.toThrow();

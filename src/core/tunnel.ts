@@ -344,6 +344,56 @@ export function buildTunnelShimScript(tunnelPrefix: string, tunnelId: string): s
   }
 
   window.WebSocket = Me3TunnelWebSocket;
+
+  // 7. Keep reloads and root-absolute document navigations inside the tunnel prefix.
+  // Because step 1 rewrites location.pathname to '/' for SPA routers, a subsequent
+  // window.location.reload() or location.assign('/') would otherwise escape a subpath
+  // mount (e.g. /me3/tunnel/<id>/ -> / on GitHub Pages) and leave the me3 Service Worker scope.
+  // Wrapping pushState/replaceState lets us ignore synchronous SPA router updates while
+  // intercepting real document navigations (location.reload / assign / replace / <a href>).
+  let inHistoryApi = false;
+  for (const method of ['pushState', 'replaceState']) {
+    const orig = window.history[method];
+    if (typeof orig === 'function') {
+      window.history[method] = function(...args) {
+        inHistoryApi = true;
+        try {
+          return orig.apply(this, args);
+        } finally {
+          inHistoryApi = false;
+        }
+      };
+    }
+  }
+
+  if (window.navigation && typeof window.navigation.addEventListener === 'function') {
+    window.navigation.addEventListener('navigate', (ev) => {
+      if (inHistoryApi || !ev.cancelable || ev.downloadRequest || ev.hashChange) return;
+      let dest;
+      try {
+        dest = new URL(ev.destination.url, ORIGIN + '/');
+      } catch {
+        return;
+      }
+      if (dest.origin !== ORIGIN) return;
+      const isReload = ev.navigationType === 'reload';
+      const outsidePrefix = dest.pathname !== PREFIX_NO_SLASH && !dest.pathname.startsWith(PREFIX);
+      if (!isReload && !outsidePrefix) return;
+      let innerPath = dest.pathname;
+      if (innerPath === PREFIX_NO_SLASH) innerPath = '/';
+      else if (innerPath.startsWith(PREFIX)) innerPath = '/' + innerPath.slice(PREFIX.length);
+      ev.preventDefault();
+      window.parent.postMessage(
+        {
+          me3TunnelNav: 1,
+          tunnelId: TUNNEL_ID,
+          path: innerPath + dest.search + dest.hash,
+          reload: isReload,
+        },
+        '*',
+      );
+    });
+  }
 })();
 `;
 }
